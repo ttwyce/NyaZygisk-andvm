@@ -564,14 +564,15 @@ impl PtraceBus {
 
         let clean_prog = get_clean_program(pid);
         let _vn = verbose_command_line(pid);
-        // On virtualized /proc (AndVM GSI) the cmdline can still be the pre-exec init argv
-        // at the moment PTRACE_EVENT_EXEC lands.  A process whose exe already resolves to the
-        // zygote program path is the zygote we were asked to intercept; don't drop it just
-        // because the argv text lags behind.
-        let says_zygote = _vn.contains("zygote") || _vn.is_empty()
-            || _vn.contains("/system/bin/app_process");
-        let is_zygote = clean_prog == abi.program_path && says_zygote
-            && !_vn.contains("second_stage") && !_vn.contains("init second");
+        // On AndVM's virtualized /proc, /proc/<pid>/exe still reports the OLD executable
+        // (e.g. /system/bin/init) at the instant PTRACE_EVENT_EXEC arrives, while
+        // /proc/<pid>/cmdline already holds the new argv.  Decide by cmdline: a process
+        // whose cmdline is the zygote one (argv[0] app_process* plus --zygote or a zygote
+        // name) IS the zygote, regardless of what exe says at this tick.
+        let is_zygote = is_zygote_cmdline(pid)
+            && (clean_prog == abi.program_path
+                || _vn.contains("app_process")
+                || clean_prog == "/system/bin/init");
         log::trace!(
             "exec-event pid {} program={} cmdline={} is_zygote={}",
             pid, clean_prog, _vn, is_zygote
