@@ -10,8 +10,8 @@
 
 use crate::monitor::abi::ZygoteAbiManager;
 use crate::monitor::proc_utils::{
-    get_clean_program, get_program, get_tracer_pid, is_zygote_cmdline, matches_elf_bitness,
-    parse_wait_status, sig_name, spawn_tracer_process,
+    get_clean_program, get_program, get_tracer_pid, init_pid, is_init_pid, is_zygote_cmdline,
+    matches_elf_bitness, parse_wait_status, sig_name, spawn_tracer_process,
 };
 use crate::monitor::status::MonitorTracingState;
 use crate::zn_config::{self, ZnTargetRule};
@@ -126,11 +126,11 @@ pub fn drain_signalfd(signal_fd: BorrowedFd<'_>) -> io::Result<bool> {
 /// Seizes PID 1 with `PTRACE_O_TRACEFORK`, retrying briefly on `EPERM` in case a previous
 /// monitor's ptrace detachment is still tearing down in the kernel.
 pub fn seize_init_for_ptrace() -> bool {
-    if get_tracer_pid(1) > 0 {
+    if get_tracer_pid(init_pid()) > 0 {
         return false;
     }
     for _attempt in 0..20 {
-        match sys_ptrace(PTRACE_SEIZE, 1, 0, PTRACE_O_TRACEFORK) {
+        match sys_ptrace(PTRACE_SEIZE, init_pid(), 0, PTRACE_O_TRACEFORK) {
             Ok(_) => return true,
             Err(e) if e.raw_os_error() == Some(libc::EPERM) => {
                 thread::sleep(Duration::from_millis(25));
@@ -173,7 +173,7 @@ impl PtraceBus {
     }
 
     pub fn interrupt_all(&self) {
-        let _ = sys_ptrace(PTRACE_INTERRUPT, 1, 0, 0);
+        let _ = sys_ptrace(PTRACE_INTERRUPT, init_pid(), 0, 0);
         self.interrupt_candidates_and_stubs();
     }
 
@@ -187,7 +187,7 @@ impl PtraceBus {
     }
 
     pub fn adopt_exec_child(&mut self, pid: i32, tracing_state: MonitorTracingState) -> bool {
-        if pid <= 1 || tracing_state != MonitorTracingState::Tracing {
+        if pid <= 0 || is_init_pid(pid) || tracing_state != MonitorTracingState::Tracing {
             return false;
         }
         if self.candidates.contains(&pid) || self.stub_processes.contains(&pid) {
@@ -200,7 +200,7 @@ impl PtraceBus {
         self.candidates.insert(pid);
         self.deadlines
             .insert(pid, Instant::now() + Duration::from_secs(2));
-        if get_clean_program(pid) != get_clean_program(1)
+        if get_clean_program(pid) != get_clean_program(init_pid())
             && sys_ptrace(PTRACE_INTERRUPT, pid, 0, 0).is_ok()
         {
             self.detaching.insert(pid);
@@ -256,9 +256,9 @@ impl PtraceBus {
         } else if stopped_with(status, libc::SIGTRAP, PTRACE_EVENT_STOP)
             && tracing_state != MonitorTracingState::Tracing
         {
-            if pid == 1 {
+            if is_init_pid(pid) {
                 log::info!("init process safely paused, detaching");
-                if let Err(e) = sys_ptrace(PTRACE_DETACH, 1, 0, 0) {
+                if let Err(e) = sys_ptrace(PTRACE_DETACH, init_pid(), 0, 0) {
                     log::error!("detach init failed: {}", e);
                 }
                 return true;
@@ -269,7 +269,7 @@ impl PtraceBus {
             }
             self.stub_processes.remove(&pid);
             return false;
-        } else if pid != 1 && (libc::WIFEXITED(status) || libc::WIFSIGNALED(status)) {
+        } else if !is_init_pid(pid) && (libc::WIFEXITED(status) || libc::WIFSIGNALED(status)) {
             log::info!("stub process {} exited (status: {})", pid, status);
             self.stub_processes.remove(&pid);
             return false;
@@ -289,7 +289,7 @@ impl PtraceBus {
                         sig,
                         pid
                     );
-                } else if pid != 1 && sig == libc::SIGCHLD {
+                } else if !is_init_pid(pid) && sig == libc::SIGCHLD {
                     log::trace!(
                         "shielding stub process {} from SIGCHLD to prevent native crash",
                         pid
@@ -306,9 +306,9 @@ impl PtraceBus {
             }
 
             if tracing_state != MonitorTracingState::Tracing {
-                if pid == 1 {
+                if is_init_pid(pid) {
                     log::info!("detaching init on stop");
-                    if let Err(e) = sys_ptrace(PTRACE_DETACH, 1, 0, forward_sig) {
+                    if let Err(e) = sys_ptrace(PTRACE_DETACH, init_pid(), 0, forward_sig) {
                         log::error!("detach init failed: {}", e);
                     }
                     return true;

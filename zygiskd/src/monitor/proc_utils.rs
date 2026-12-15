@@ -14,6 +14,26 @@ use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+/// Resolves the `init` PID that the kernel accepts for `ptrace` and `waitpid`.
+///
+/// On a normal Android system this is `1`. Under a virtualized `/proc` / nested pid
+/// namespace (e.g. AndVM GSI), `/proc/1` is a namespace view while the kernel pid is
+/// exposed as field 1 of `/proc/1/stat`; seizing PID `1` then fails with `ESRCH`.
+/// Falls back to `1` if the stat file cannot be read.
+pub fn init_pid() -> i32 {
+    fs::read_to_string("/proc/1/stat")
+        .ok()
+        .and_then(|stat| stat.split_whitespace().next()?.parse::<i32>().ok())
+        .filter(|&pid| pid > 0)
+        .unwrap_or(1)
+}
+
+/// True if `pid` refers to `init` either by its namespace-visible PID (`1`) or by the
+/// kernel PID returned from [`init_pid`].
+pub fn is_init_pid(pid: i32) -> bool {
+    pid == 1 || pid == init_pid()
+}
+
 /// Strips the kernel's `" (deleted)"` suffix from a `/proc/<pid>/exe` target string.
 pub fn strip_deleted_suffix(raw: &str) -> &str {
     raw.strip_suffix(" (deleted)").unwrap_or(raw)

@@ -283,7 +283,7 @@ pub fn handle_status(work_dir: &Path) -> i32 {
             "dead"
         }
     );
-    println!("init_tracer_pid={}", get_tracer_pid(1));
+    println!("init_tracer_pid={}", get_tracer_pid(crate::monitor::proc_utils::init_pid()));
 
     for line in content.lines() {
         if line.starts_with("version=")

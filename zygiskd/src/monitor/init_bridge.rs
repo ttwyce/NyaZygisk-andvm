@@ -264,7 +264,7 @@ where
             let ppid = ppid_of(cred_pid);
             // Authenticate strictly on kernel-translated `SCM_CREDENTIALS` (`cred_pid`),
             // which remains valid even if the child entered `CLONE_NEWPID` where `event.pid != cred_pid`.
-            if cred_pid > 1 && ppid == 1 {
+            if cred_pid > 0 && (ppid == 1 || ppid == super::proc_utils::init_pid()) {
                 if event.pid != cred_pid {
                     log::debug!(
                         "init bridge BeforeExec pid namespace translation: event_pid={} -> cred_pid={} ({})",
@@ -296,7 +296,7 @@ where
             }
         }
         Some(EventKind::ChildReaped) => {
-            if cred_pid == 1 && cred_uid == 0 {
+            if (cred_pid == 1 || cred_pid == super::proc_utils::init_pid()) && cred_uid == 0 {
                 Ok(RecvPoll::Event(VerifiedInitEvent::ChildReaped {
                     pid: event.pid,
                     status: event.status,

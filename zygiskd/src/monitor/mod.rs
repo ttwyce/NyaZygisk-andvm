@@ -24,9 +24,9 @@ use crate::monitor::init_bridge::{
     RecvPoll, VerifiedInitEvent, ack_proceed, bind_abstract_event_socket, recv_verified_event,
 };
 use crate::monitor::proc_utils::{
-    get_ppid, get_tracer_pid, has_library_mapped, is_init_agent_enabled, is_zygote_idle,
-    parse_wait_status, process_start_ticks, resolve_module_dir, spawn_tracer_process,
-    sweep_orphaned_stopped_targets,
+    get_ppid, get_tracer_pid, has_library_mapped, init_pid, is_init_agent_enabled, is_init_pid,
+    is_zygote_idle, parse_wait_status, process_start_ticks, resolve_module_dir,
+    spawn_tracer_process, sweep_orphaned_stopped_targets,
 };
 use crate::monitor::ptrace_bus::{
     PtraceBus, block_sigchld_and_open_signalfd, drain_signalfd, seize_init_for_ptrace,
@@ -456,7 +456,7 @@ impl AppMonitor {
         // `ECONNREFUSED` on `sendto(MSG_DONTWAIT)` and act as a non-blocking pass-through, so we
         // can safely fall back to `PTRACE_SEIZE` on PID 1 instead of leaving NyaZygisk dead.
         self.close_init_event_receiver();
-        if !allow_mapped_fallback && has_library_mapped(1, BRIDGE_LIB_NAME) {
+        if !allow_mapped_fallback && has_library_mapped(init_pid(), BRIDGE_LIB_NAME) {
             log::warn!(
                 "init bridge remains mapped in PID 1 ({}); event receiver closed, proceeding with ptrace fallback",
                 reason
@@ -498,7 +498,7 @@ impl AppMonitor {
         let bridge_sub = "lib";
 
         let bridge_path = self.work_dir.join(bridge_sub).join(BRIDGE_LIB_NAME);
-        let bridge_mapped_in_init = has_library_mapped(1, BRIDGE_LIB_NAME);
+        let bridge_mapped_in_init = has_library_mapped(init_pid(), BRIDGE_LIB_NAME);
 
         if !is_init_agent_enabled(&self.work_dir) && !bridge_mapped_in_init {
             if self.enter_ptrace_fallback("init_agent=0 in config.prop", false, false) {
@@ -551,7 +551,8 @@ impl AppMonitor {
             }
         }
 
-        match spawn_tracer_process(self.abi.tracer_path(), 1, Some("--init-agent"), false) {
+        let init = init_pid();
+        match spawn_tracer_process(self.abi.tracer_path(), init, Some("--init-agent"), false) {
             Ok(child_pid) => {
                 self.bootstrap_started = Some(Instant::now());
                 self.ptrace_bus.init_injector = Some(child_pid);
@@ -742,7 +743,7 @@ impl AppMonitor {
         }
 
         // Role 2: Process factories (PID 1 in Ptrace mode, or stub_zygote).
-        if (pid == 1 && self.backend == MonitorBackendKind::Ptrace)
+        if (is_init_pid(pid) && self.backend == MonitorBackendKind::Ptrace)
             || self.ptrace_bus.stub_processes.contains(&pid)
         {
             if self
@@ -811,7 +812,7 @@ impl AppMonitor {
             }
             return;
         }
-        if get_tracer_pid(1) > 0 {
+        if get_tracer_pid(init_pid()) > 0 {
             log::error!("bootstrap exited but PID 1 is still traced; refusing readiness");
             self.mark_stopped_on_failure("PID 1 remained traced after bootstrap");
             self.should_exit = true;
@@ -1150,10 +1151,10 @@ impl AppMonitor {
         if targets_changed
             && self.backend == MonitorBackendKind::Agent
             && self.ptrace_bus.init_injector.is_none()
-            && get_tracer_pid(1) <= 0
-            && has_library_mapped(1, BRIDGE_LIB_NAME)
+            && get_tracer_pid(init_pid()) <= 0
+            && has_library_mapped(init_pid(), BRIDGE_LIB_NAME)
             && let Ok(child_pid) =
-                spawn_tracer_process(self.abi.tracer_path(), 1, Some("--init-agent"), true)
+                spawn_tracer_process(self.abi.tracer_path(), init_pid(), Some("--init-agent"), true)
         {
             self.ptrace_bus.aux_injectors.insert(child_pid);
         }

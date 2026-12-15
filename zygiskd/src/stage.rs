@@ -13,8 +13,8 @@ use crate::constants::{
 };
 use crate::ctl;
 use crate::monitor::proc_utils::{
-    clear_sigmask_in_child, find_zygotes, get_tracer_pid, has_library_mapped, iter_proc_pids,
-    read_cmdline_opt, resolve_module_dir, resolve_self_exe, strip_deleted_suffix,
+    clear_sigmask_in_child, find_zygotes, get_tracer_pid, has_library_mapped, init_pid,
+    iter_proc_pids, read_cmdline_opt, resolve_module_dir, resolve_self_exe, strip_deleted_suffix,
 };
 use rustix::fd::{AsRawFd, FromRawFd, OwnedFd};
 use rustix::fs::{Access, FlockOperation, Mode, OFlags, access, flock, open};
@@ -430,7 +430,7 @@ fn bootstrap_monitor(moddir: &Path, work_dir: &Path) -> bool {
         &work_dir.join("lib/libzygisk.so"),
     );
 
-    if !has_library_mapped(1, BRIDGE_LIB_NAME) {
+    if !has_library_mapped(init_pid(), BRIDGE_LIB_NAME) {
         for sub in ["lib64", "lib"] {
             let src = moddir.join(sub).join(BRIDGE_LIB_NAME);
             let dst = work_dir.join(sub).join(BRIDGE_LIB_NAME);
@@ -582,7 +582,7 @@ fn monitor_fully_stopped(moddir: &Path, work_dir: &Path) -> bool {
     !ctl::monitor_is_running(work_dir)
         && monitor_lock_is_free(work_dir)
         && find_other_monitors(moddir).is_empty()
-        && get_tracer_pid(1) <= 0
+        && get_tracer_pid(init_pid()) <= 0
 }
 
 /// Stops any previous monitor cleanly (`EXIT` -> `SIGTERM` -> `SIGKILL` via `pidfd`).
@@ -681,7 +681,7 @@ fn stage_hotinstall(moddir: &Path, work_dir: &Path) -> i32 {
         return 0;
     }
 
-    if ctl::monitor_is_running(work_dir) || get_tracer_pid(1) > 0 {
+    if ctl::monitor_is_running(work_dir) || get_tracer_pid(init_pid()) > 0 {
         println!("- Stopping the previous monitor");
         let _ = io::stdout().flush();
     }
