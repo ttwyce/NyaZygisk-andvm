@@ -11,8 +11,12 @@
 use crate::monitor::abi::ZygoteAbiManager;
 use crate::monitor::proc_utils::{
     get_clean_program, get_program, get_tracer_pid, init_pid, is_init_pid, is_zygote_cmdline,
-    matches_elf_bitness, parse_wait_status, sig_name, spawn_tracer_process,
+    matches_elf_bitness, parse_wait_status, read_cmdline_opt, sig_name, spawn_tracer_process,
 };
+
+fn verbose_command_line(pid: i32) -> String {
+    read_cmdline_opt(pid).map(|v| v.join(" ")).unwrap_or_default()
+}
 use crate::monitor::status::MonitorTracingState;
 use crate::zn_config::{self, ZnTargetRule};
 use rustix::fd::{BorrowedFd, FromRawFd, OwnedFd};
@@ -541,7 +545,19 @@ impl PtraceBus {
         }
 
         let clean_prog = get_clean_program(pid);
-        let is_zygote = clean_prog == abi.program_path && is_zygote_cmdline(pid);
+        let _vn = verbose_command_line(pid);
+        // On virtualized /proc (AndVM GSI) the cmdline can still be the pre-exec init argv
+        // at the moment PTRACE_EVENT_EXEC lands.  A process whose exe already resolves to the
+        // zygote program path is the zygote we were asked to intercept; don't drop it just
+        // because the argv text lags behind.
+        let says_zygote = _vn.contains("zygote") || _vn.is_empty()
+            || _vn.contains("/system/bin/app_process");
+        let is_zygote = clean_prog == abi.program_path && says_zygote
+            && !_vn.contains("second_stage") && !_vn.contains("init second");
+        log::trace!(
+            "exec-event pid {} program={} cmdline={} is_zygote={}",
+            pid, clean_prog, _vn, is_zygote
+        );
         #[cfg(target_pointer_width = "64")]
         let is_hyos_spawner = clean_prog == "/system_ext/bin/hyos_spawner"
             || clean_prog.ends_with("/hyos_spawner");
@@ -554,6 +570,10 @@ impl PtraceBus {
             && matches_elf_bitness(pid);
 
         if !(is_zygote || is_hyos_spawner || is_zn_other) {
+            log::warn!(
+                "exec-event pid {} not recognised as target: program={} cmdline={}",
+                pid, clean_prog, _vn
+            );
             return false;
         }
         if is_zygote {
