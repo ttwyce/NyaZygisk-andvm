@@ -160,6 +160,7 @@ pub struct PtraceBus {
     pub candidates: BTreeSet<i32>,
     pub stub_processes: BTreeSet<i32>,
     deadlines: BTreeMap<i32, Instant>,
+    deadline_extensions: BTreeMap<i32, u8>,
     detaching: BTreeSet<i32>,
 }
 
@@ -172,6 +173,7 @@ impl PtraceBus {
             candidates: BTreeSet::new(),
             stub_processes: BTreeSet::new(),
             deadlines: BTreeMap::new(),
+            deadline_extensions: BTreeMap::new(),
             detaching: BTreeSet::new(),
         }
     }
@@ -221,6 +223,22 @@ impl PtraceBus {
             .filter_map(|(&pid, &dl)| (now >= dl).then_some(pid))
             .collect();
         for pid in expired {
+            // The candidate already resolved to the zygote program path but its exec trap has
+            // not been delivered (virtualized /proc timing).  Extend the wait a few times
+            // instead of interrupting it into a detach.
+            let prog = get_clean_program(pid);
+            if prog == "/system/bin/app_process64" || prog == "/system/bin/app_process32" {
+                let ext = self.deadline_extensions.get(&pid).copied().unwrap_or(0);
+                if ext < 3 {
+                    self.deadline_extensions.insert(pid, ext + 1);
+                    self.deadlines.insert(pid, Instant::now() + Duration::from_secs(2));
+                    log::info!(
+                        "candidate {} already resolves to {}, waiting for late exec event ({}/3)",
+                        pid, prog, ext + 1
+                    );
+                    continue;
+                }
+            }
             match sys_ptrace(PTRACE_INTERRUPT, pid, 0, 0) {
                 Ok(_) => {
                     self.detaching.insert(pid);
