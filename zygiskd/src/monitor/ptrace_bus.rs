@@ -200,11 +200,13 @@ impl PtraceBus {
         self.candidates.insert(pid);
         self.deadlines
             .insert(pid, Instant::now() + Duration::from_secs(2));
-        if get_clean_program(pid) != get_clean_program(init_pid())
-            && sys_ptrace(PTRACE_INTERRUPT, pid, 0, 0).is_ok()
-        {
-            self.detaching.insert(pid);
-        }
+        // A bridge-reported pre-exec child is still running init's fork image.
+        // Do NOT PTRACE_INTERRUPT / mark it for detach here: the next stop would be
+        // handled as an "irrelevant" candidate and dropped, which loses the
+        // hand-off and forces the monitor back to a live standalone attach on a
+        // zygote that is mid-exec (observed linker abort on AndVM GSI).  Leave the
+        // candidate seized and simply wait for its PTRACE_EVENT_EXEC; if no exec
+        // arrives within the deadline, sweep_candidates() interrupts and drops it.
         true
     }
 
