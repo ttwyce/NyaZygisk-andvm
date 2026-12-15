@@ -408,6 +408,7 @@ impl ZygoteAbiManager {
         &mut self,
         recovery_only: bool,
         aux_injectors: &mut BTreeSet<i32>,
+        candidates: &BTreeSet<i32>,
         on_poll_step: &mut dyn FnMut(),
     ) -> RearmResult {
         let (running, daemon_started) = self.ensure_daemon_created();
@@ -454,6 +455,17 @@ impl ZygoteAbiManager {
         let mut any_failed = false;
 
         for pid in live_zygotes {
+            if candidates.contains(&pid) {
+                // The init bridge reported this pid as pre-exec and the monitor already
+                // holds it as a candidate for the --spawn hand-off.  A live --standalone
+                // attach here races the spawn tracer and hijacks the hand-off.
+                log::info!(
+                    "rearm: zygote (pid {}) is a pre-exec candidate, leaving it to the spawn seam",
+                    pid
+                );
+                injecting_any = true;
+                continue;
+            }
             if self.zygote_pids.contains(&pid) || has_library_mapped(pid, "libzygisk.so") {
                 log::info!("rearm: zygote (pid {}) is already injected, skipping", pid);
                 self.zygote_pids.insert(pid);

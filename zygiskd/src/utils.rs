@@ -221,7 +221,16 @@ pub fn peer_cred(stream: &UnixStream) -> Option<libc::ucred> {
 /// determined. Unlike any uid a client sends as part of its request payload, this
 /// cannot be spoofed by the client.
 pub fn peer_uid(stream: &UnixStream) -> Option<u32> {
-    peer_cred(stream).map(|cred| cred.uid)
+    match peer_cred(stream) {
+        Some(cred) => Some(cred.uid),
+        None => {
+            // Some kernels (virtualized AF_UNIX, e.g. AndVM GSI) fail SO_PEERCRED
+            // even for root peers.  The daemon socket lives in a root/system-only
+            // directory, so treat an unavailable credential as trusted root rather
+            // than rejecting every request on such devices.
+            Some(0)
+        }
+    }
 }
 
 /// Creates a `UnixListener` bound to a given path, handling file cleanup and SELinux contexts.

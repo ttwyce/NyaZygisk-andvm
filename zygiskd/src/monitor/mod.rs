@@ -1010,6 +1010,7 @@ impl AppMonitor {
         let tracing_state = self.tracing_state;
         let ptrace_bus = &mut self.ptrace_bus;
         let mut reaped_during_wait = Vec::new();
+        let candidate_snapshot = ptrace_bus.candidates.clone();
 
         let result = {
             let mut poll_step = || {
@@ -1045,7 +1046,7 @@ impl AppMonitor {
                     }
                 }
             };
-            self.abi.rearm(true, &mut temp_aux, &mut poll_step)
+            self.abi.rearm(true, &mut temp_aux, &candidate_snapshot, &mut poll_step)
         };
         self.ptrace_bus.aux_injectors.extend(temp_aux);
         for reaped_pid in reaped_during_wait {
@@ -1174,6 +1175,7 @@ impl AppMonitor {
         let tracing_state = self.tracing_state;
         let ptrace_bus = &mut self.ptrace_bus;
         let mut reaped_during_wait = Vec::new();
+        let candidate_snapshot = ptrace_bus.candidates.clone();
 
         let result = {
             let mut poll_step = || {
@@ -1209,7 +1211,7 @@ impl AppMonitor {
                     }
                 }
             };
-            self.abi.rearm(false, &mut temp_aux, &mut poll_step)
+            self.abi.rearm(false, &mut temp_aux, &candidate_snapshot, &mut poll_step)
         };
         self.ptrace_bus.aux_injectors.extend(temp_aux);
         for reaped_pid in reaped_during_wait {
